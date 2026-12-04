@@ -1,6 +1,6 @@
 # __APP_TITLE__
 
-Frontend Angular criado pela skill `angular-frontend-scaffold`: TypeScript em modo estrito, APIs
+Frontend Angular criado pela skill `angular-scaffold-config`: TypeScript em modo estrito, APIs
 standalone, zoneless, sem SSR, SCSS e Tailwind CSS.
 
 ## Comandos

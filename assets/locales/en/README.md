@@ -1,6 +1,6 @@
 # __APP_TITLE__
 
-Angular frontend created by the `angular-frontend-scaffold` skill: TypeScript strict mode,
+Angular frontend created by the `angular-scaffold-config` skill: TypeScript strict mode,
 standalone APIs, zoneless, no SSR, SCSS and Tailwind CSS.
 
 ## Commands

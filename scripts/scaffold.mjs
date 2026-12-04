@@ -6,6 +6,7 @@
  * Usage:
  *   node scaffold.mjs --output <existing parent folder> --project-name <kebab-name>
  *        [--title "<application title>"] [--language pt-BR|en]
+ *        [--feature <name>[:<url-path>[:<Title>]]]...   initial structure of a feature, repeatable
  *        [--angular-cli @angular/cli@<21 or later>] [--dry-run]
  *
  * Exit code: 0 done, 1 generation failed, 2 invalid usage or failed preflight (nothing created).
@@ -20,19 +21,42 @@ import {
   run,
   strings,
   templateFiles,
+  titleCase,
   versions,
 } from './lib.mjs';
 
 const USAGE =
   'usage: node scaffold.mjs --output <parent folder> --project-name <name> ' +
-  '[--title "<title>"] [--language pt-BR|en] [--angular-cli @angular/cli@<version>] [--dry-run]';
+  '[--title "<title>"] [--language pt-BR|en] [--feature name[:url[:Title]]]... ' +
+  '[--angular-cli @angular/cli@<version>] [--dry-run]';
 
 const PROJECT_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 const TITLE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u;
 // Anchored on both ends: this value reaches a shell on Windows.
 const ANGULAR_CLI = /^@angular\/cli@(\d{2})(\.\d+){0,2}(-[0-9A-Za-z.]+)?$/;
 
+const RESERVED_FEATURES = ['home', 'core', 'shared', 'layout'];
+
 class UsageError extends Error {}
+
+function parseFeatures(values) {
+  const features = values.map((value) => {
+    const [name, path = name, title = titleCase(name), ...rest] = value.split(':');
+    if (rest.length || !PROJECT_NAME.test(name) || !PROJECT_NAME.test(path) || !TITLE.test(title)) {
+      throw new UsageError(`Invalid feature "${value}". Use name[:url-path[:Title]] with kebab-case name and path.`);
+    }
+    if (RESERVED_FEATURES.includes(name) || path === 'home') {
+      throw new UsageError(`"${value}" uses a reserved name (${RESERVED_FEATURES.join(', ')}).`);
+    }
+    return { name, path, title };
+  });
+  for (const key of ['name', 'path']) {
+    if (new Set(features.map((feature) => feature[key])).size !== features.length) {
+      throw new UsageError(`Two features have the same ${key}.`);
+    }
+  }
+  return features;
+}
 
 function parseArguments(argv) {
   const flags = {
@@ -46,6 +70,7 @@ function parseArguments(argv) {
     language: 'pt-BR',
     angularCli: `@angular/cli@${versions.angularCli}`,
     dryRun: false,
+    features: [],
   };
   for (let index = 0; index < argv.length; index++) {
     const flag = argv[index];
@@ -54,10 +79,12 @@ function parseArguments(argv) {
       continue;
     }
     const value = argv[++index];
-    if (!Object.hasOwn(flags, flag) || !value || value.startsWith('--')) {
+    const known = Object.hasOwn(flags, flag) || flag === '--feature';
+    if (!known || !value || value.startsWith('--')) {
       throw new UsageError(`invalid argument: ${flag}\n${USAGE}`);
     }
-    options[flags[flag]] = value;
+    if (flag === '--feature') options.features.push(value);
+    else options[flags[flag]] = value;
   }
 
   if (!options.output || !options.projectName) throw new UsageError(USAGE);
@@ -66,12 +93,8 @@ function parseArguments(argv) {
       'The project name must be kebab-case: lowercase letters, numbers and single hyphens, starting with a letter.',
     );
   }
-  options.title ??= options.projectName
-    .split('-')
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(' ')
-    .slice(0, 60)
-    .trim();
+  options.features = parseFeatures(options.features);
+  options.title ??= titleCase(options.projectName).slice(0, 60).trim();
   if (!TITLE.test(options.title)) {
     throw new UsageError('The title accepts up to 60 letters, numbers, spaces, dots, underscores and hyphens.');
   }
@@ -112,7 +135,7 @@ function preflight(options) {
   if (workspace) {
     throw new UsageError(
       `The parent folder is inside an existing Angular workspace (${workspace}). ` +
-        'To add a feature to it, use angular-new-module-scaffold.',
+        'This skill only creates new projects.',
     );
   }
   return { outputDirectory, projectDirectory };
@@ -134,6 +157,7 @@ function printPlan(options, projectDirectory) {
   target     ${projectDirectory}
   title      ${options.title}
   language   ${options.language} (screen text, README.md and doc.md)
+  features   home${options.features.map(({ name, path }) => `, ${name} (/${path})`).join('')}
   1. npx ${newProjectArguments(options).join(' ')}
   2. remove the CLI sample app and tsconfig.spec.json
   3. apply the template (files below)
@@ -143,7 +167,7 @@ function printPlan(options, projectDirectory) {
   7. write ${MANIFEST}
 
 Template files
-${templateFiles(options.language).map(({ path }) => `  + ${path}`).join('\n')}
+${templateFiles(options.language, options.features).map(({ path }) => `  + ${path}`).join('\n')}
 `);
 }
 
@@ -152,14 +176,32 @@ function must(command, args, cwd) {
   if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} failed with exit code ${result.status ?? 'unknown'}.`);
 }
 
+const featureRoute = ({ name, path }) => `
+  {
+    path: '${path}',
+    loadChildren: () =>
+      import('./features/${name}/${name}.routes').then((m) => m.${name.replaceAll('-', '_').toUpperCase()}_ROUTES),
+  },`;
+
+const navLink = ({ path, title }) => `
+    <a routerLink="/${path}" routerLinkActive="font-bold text-teal-700" ariaCurrentWhenActive="page"
+      >${title}</a
+    >`;
+
 function applyTemplate(options, projectDirectory) {
-  const values = {
+  const text = strings(options.language);
+  const shared = {
     APP_TITLE: options.title,
     LANG: options.language,
-    HOME_MESSAGE: strings(options.language).homeMessage,
+    HOME_MESSAGE: text.homeMessage,
+    NAV_LABEL: text.navLabel,
+    NAV_HOME: text.navHome,
+    NAV_LINKS: options.features.map(navLink).join(''),
+    FEATURE_ROUTES: options.features.map(featureRoute).join(''),
   };
   const written = [];
-  for (const { path, source } of templateFiles(options.language)) {
+  for (const { path, source, values: own } of templateFiles(options.language, options.features)) {
+    const values = { ...shared, ...own };
     const content = readFileSync(source, 'utf8').replace(/__([A-Z]+(?:_[A-Z]+)*)__/g, (match, key) => {
       if (!Object.hasOwn(values, key)) throw new Error(`Unknown placeholder ${match} in ${source}`);
       return values[key];
@@ -182,10 +224,11 @@ function setScripts(projectDirectory) {
 function writeManifest(options, projectDirectory, written) {
   const tracked = [...written, 'package.json', 'angular.json', 'tsconfig.json', 'tsconfig.app.json'].sort();
   const manifest = {
-    skill: 'angular-frontend-scaffold',
+    skill: 'angular-scaffold-config',
     projectName: options.projectName,
     title: options.title,
     language: options.language,
+    features: options.features,
     angularCli: options.angularCli,
     pinned: versions.tailwind,
     files: Object.fromEntries(tracked.map((path) => [path, hashFile(join(projectDirectory, path))])),

@@ -14,7 +14,9 @@ to choose the inputs well and to catch conflicts before generating. It does not 
 | Root `.gitignore`, CI workflows | Whether `node_modules` and `dist` are covered; how a frontend would be built in CI |
 | Ports in use by the repository (compose files, scripts) | Conflict with `4200` |
 
-Do not open secret files (`.env`, keys). Do not start any service.
+Do not open secret files (`.env`, keys). Do not open skill folders (`.claude/skills/`,
+`.agents/skills/`, `.codex/skills/` and the like), and exclude them from searches. Do not start any
+service.
 
 ## Mandatory summary
 

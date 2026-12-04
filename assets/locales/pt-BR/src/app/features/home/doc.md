@@ -6,7 +6,7 @@ Fornecer a tela inicial da aplicação e comprovar que a navegação lazy funcio
 
 ## Fonte dos requisitos
 
-Gerador `angular-frontend-scaffold`; não há contrato OpenAPI para este módulo.
+Gerador `angular-scaffold-config`; não há contrato OpenAPI para este módulo.
 
 ## Jornadas e rotas
 

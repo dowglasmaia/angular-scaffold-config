@@ -7,18 +7,18 @@
  *   node validate.mjs <project folder> [--skip-build] [--record]
  *
  *   --skip-build  static rules only; the project is not verified until a full run passes
- *   --record      writes the result into src/app/features/home/doc.md (needs a build)
+ *   --record      writes the result into each feature's doc.md (needs a build)
  *
  * Output: ERROR/WARNING/INFO lines; exit code 1 if there is any ERROR, 2 if the usage is invalid.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import {
-  AGENT_EDITABLE,
   MANIFEST,
   VERIFICATION_LINE,
   hashFile,
+  isAgentEditable,
   languages,
   listFiles,
   run,
@@ -77,7 +77,7 @@ const manifest = readJson(MANIFEST);
 if (!manifest) warn('manifest', MANIFEST, 'missing or unreadable; edits after generation cannot be detected');
 const htmlLanguage = /<html[^>]*\blang="([^"]+)"/.exec(read('src/index.html'))?.[1];
 const language = [manifest?.language, htmlLanguage].find((value) => languages().includes(value)) ?? 'pt-BR';
-const generated = templateFiles(language).map(({ path }) => path);
+const generated = templateFiles(language, manifest?.features ?? []).map(({ path }) => path);
 
 for (const path of [...generated, 'package.json', 'angular.json', 'tsconfig.json']) {
   if (!has(path)) err('required', path, 'missing file');
@@ -148,10 +148,59 @@ for (const path of generated) {
   if (/__[A-Z]+(?:_[A-Z]+)*__|<(?:fill in|preencher)/.test(read(path))) err('placeholder', path, 'unfilled placeholder');
 }
 
+// ---------- structure and names ----------
+function findEmptyFolders(folder) {
+  const entries = readdirSync(join(project, folder), { withFileTypes: true });
+  if (!entries.length) err('structure', folder, 'empty folder; remove it');
+  for (const entry of entries) if (entry.isDirectory()) findEmptyFolders(`${folder}/${entry.name}`);
+}
+if (has('src/app')) findEmptyFolders('src/app');
+
+// inside features the architecture checker covers names, exports and registration
+for (const path of sources) {
+  if (!path.includes('/features/') && /\.(component|service|model|pipe|directive|guard|resolver|interceptor|token|store|mapper|page)\.[a-z.]+$/.test(path)) {
+    err('structure', path, 'dotted role suffix; join the role with a hyphen');
+  }
+}
+
+// ---------- every feature: layers, dependencies, names and doc.md ----------
+const featuresRoot = join(project, 'src', 'app', 'features');
+const features = existsSync(featuresRoot)
+  ? readdirSync(featuresRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+  : [];
+for (const name of features) {
+  const checker = join(skillDir, 'scripts', 'check-architecture.mjs');
+  const result = spawnSync(process.execPath, [checker, join(featuresRoot, name)], { encoding: 'utf8' });
+  const lines = `${result.stdout}${result.stderr}`.split('\n').filter((line) => /^(ERROR|WARNING)/.test(line));
+  for (const line of lines) (line.startsWith('ERROR') ? errors : warnings).push(line);
+  if (result.status !== 0 && !lines.some((line) => line.startsWith('ERROR'))) {
+    err('architecture', `features/${name}`, 'the architecture checker failed without a report');
+  }
+}
+
+// ---------- Angular practices, across the whole application ----------
+for (const path of sources.filter((p) => p.startsWith('src/app/') && /\.(ts|html)$/.test(p) && !p.endsWith('.spec.ts'))) {
+  const code = read(path).replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->|^\s*\/\/.*$/gm, ' ');
+  const components = code.match(/@Component\s*\(/g)?.length ?? 0;
+  if (components > (code.match(/ChangeDetectionStrategy\.OnPush/g)?.length ?? 0)) {
+    err('practices', path, 'component without ChangeDetectionStrategy.OnPush');
+  }
+  if (/@NgModule\s*\(|\bstandalone\s*:\s*false/.test(code)) err('practices', path, 'use standalone APIs, not NgModules');
+  if (/\*ng(If|For|Switch)/.test(code)) err('practices', path, 'use @if, @for and @switch');
+  if (/@(Input|Output|HostBinding|HostListener)\s*\(/.test(code)) {
+    warn('practices', path, 'prefer input(), output() and the host property');
+  }
+  if (/\bbypassSecurityTrust\w+/.test(code)) warn('security', path, 'sanitizer bypass; justify it or remove it');
+  // inside features the architecture checker already reports it
+  if (path.endsWith('.ts') && !path.includes('/features/') && /:\s*any\b|\bas\s+any\b|[<,]\s*any\s*(?=[>,[])|\bany\[\]/.test(code)) {
+    warn('types', path, 'use of any');
+  }
+}
+
 // ---------- the agentic boundary ----------
 for (const [path, hash] of Object.entries(manifest?.files ?? {})) {
   if (!has(path) || hashFile(join(project, path)) === hash) continue;
-  if (AGENT_EDITABLE.has(path)) note('edited', path, 'changed after generation (allowed by the agentic review)');
+  if (isAgentEditable(path)) note('edited', path, 'changed after generation (allowed by the agentic review)');
   else warn('drift', path, 'changed after generation and outside the editable list; it needs approval and an explanation');
 }
 
@@ -174,38 +223,27 @@ if (!has('node_modules')) {
       const buildWarnings = output.match(/\[WARNING\]/g)?.length ?? 0;
       if (buildWarnings) warn('build', 'npm run build', `${buildWarnings} build warning(s); see the output above`);
       const css = has('dist') ? listFiles(join(project, 'dist')).filter((path) => path.endsWith('.css')) : [];
-      if (!css.some((path) => read(`dist/${path}`).includes('.min-h-screen'))) {
+      if (!css.some((path) => read(`dist/${path}`).includes('.max-w-3xl'))) {
         err('tailwind', 'dist', 'no Tailwind utility in the built CSS; Tailwind did not run');
       }
     }
   }
 }
 
-// The sibling skill that adds modules must accept what this one generated.
-let architecture = 'skipped';
-const checker = join(skillDir, '..', 'angular-new-module-scaffold', 'scripts', 'check-architecture.mjs');
-if (!existsSync(checker)) note('architecture', 'features/home', 'angular-new-module-scaffold is not installed; its checker was skipped');
-else if (has('src/app/features/home')) {
-  const result = spawnSync(process.execPath, [checker, join(project, 'src', 'app', 'features', 'home')], { encoding: 'utf8' });
-  const lines = `${result.stdout}${result.stderr}`.split('\n').filter((line) => /^(ERROR|WARNING)/.test(line));
-  for (const line of lines) (line.startsWith('ERROR') ? errors : warnings).push(line);
-  architecture = result.status === 0 ? 'ok' : 'failed';
-  if (result.status !== 0 && !lines.length) err('architecture', 'features/home', 'the module checker failed without a report');
-}
-
-if (record && has('src/app/features/home/doc.md')) {
+if (record) {
   const text = strings(language)[errors.length ? 'verificationFailed' : 'verificationPassed']
     .replace('{errors}', errors.length)
     .replace('{warnings}', warnings.length);
-  const path = join(project, 'src/app/features/home/doc.md');
-  const doc = readFileSync(path, 'utf8');
-  if (!VERIFICATION_LINE.test(doc)) warn('doc', 'src/app/features/home/doc.md', 'verification marker not found; result not recorded');
-  else writeFileSync(path, doc.replace(VERIFICATION_LINE, () => `- <!-- verification --> ${text}`), 'utf8');
+  for (const path of features.map((name) => `src/app/features/${name}/doc.md`).filter(has)) {
+    const doc = read(path);
+    if (!VERIFICATION_LINE.test(doc)) warn('doc', path, 'verification marker not found; result not recorded');
+    else writeFileSync(join(project, path), doc.replace(VERIFICATION_LINE, () => `- <!-- verification --> ${text}`), 'utf8');
+  }
 }
 
 for (const line of [...errors, ...warnings, ...notes]) console.log(line);
 console.log(
-  `\n${basename(project)}: ${errors.length} error(s) · ${warnings.length} warning(s) · build ${build} · architecture checker ${architecture}`,
+  `\n${basename(project)}: ${errors.length} error(s) · ${warnings.length} warning(s) · build ${build}`,
 );
 console.log('No test, server or application API request was run.');
 process.exitCode = errors.length ? 1 : 0;

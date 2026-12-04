@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: initial-features
+expected_outcome: |
+  The project is generated with the structure of the two features using only the resources of this skill, validated with 0 errors and built, with no invented business rule.

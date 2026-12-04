@@ -6,7 +6,7 @@ Provide the initial screen of the application and prove that lazy navigation wor
 
 ## Requirements source
 
-`angular-frontend-scaffold` generator; there is no OpenAPI contract for this module.
+`angular-scaffold-config` generator; there is no OpenAPI contract for this module.
 
 ## Journeys and routes
 

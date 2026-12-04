@@ -1,69 +1,100 @@
-# Architecture: what the generator produces
+# Architecture standard
 
-The layout and names follow `angular-new-module-scaffold`, so the first real module fits in without
-rework.
+Modular by business feature, with the useful part of DDD and Clean Architecture and no
+fragmentation.
 
-## Generation, in order
-
-1. `npx --yes @angular/cli@<pin> new <name>` with `--routing --style=scss --standalone --strict
-   --zoneless --ssr=false --skip-tests --skip-git --package-manager=npm --defaults
-   --interactive=false --ai-config=none`.
-2. Remove the CLI sample application (`src/app/`) and `tsconfig.spec.json`.
-3. Copy `assets/template/` and `assets/locales/<language>/`, replacing the placeholders.
-4. Leave only the scripts `start` (`ng serve --port 4200`) and `build` (`ng build`).
-5. `npm install --save-dev --save-exact` with the Tailwind versions in `assets/versions.json`.
-6. Format the template files with the Prettier that the CLI installed.
-7. Write `.scaffold.json`: inputs, pins and a hash of each generated file. Commit it; the validator
-   uses it to tell what was edited afterwards.
-
-## Result
+## The application
 
 ```text
-<name>/
-  .scaffold.json          manifest
-  .postcssrc.json         Tailwind through PostCSS
-  README.md               commands and structure, replaces the CLI text
-  .vscode/                launch and tasks for "start" only
-  src/
-    index.html            language and title
-    styles.scss           starts with @use 'tailwindcss';
-    main.ts
-    app/
-      app.ts  app.html  app.config.ts  app.routes.ts      composition
-      core/http/
-        api-base-url-token.ts        API_BASE_URL, default '/api'
-        api-error.ts                 ApiError { status, message, body }
-        api-error-interceptor.ts     apiErrorInterceptor
-      features/home/
-        home.routes.ts               HOME_ROUTES, loadComponent
-        doc.md
-        pages/home-page.ts  home-page.html
+src/app/
+  app.ts  app.config.ts  app.routes.ts     composition
+  core/<topic>/        application singletons (http, auth, config)
+  shared/<topic>/      stateless code with two or more real consumers
+  layout/              the shell: header, menu
+  features/<feature>/  one folder per business capability (bounded context)
 ```
 
-Other CLI files (`angular.json`, `tsconfig*.json`, `.editorconfig`, `.prettierrc`, `public/`) stay as
-the CLI writes them.
+## A feature
 
-## Decisions
+```text
+features/<feature>/
+  <feature>.routes.ts   always: routes and providers
+  doc.md                always
+  public-api.ts         only if another feature consumes something
+  pages/                components bound to a route
+  ui/                   the feature's presentational components
+  data-access/          HTTP, storage, mappers and state
+  domain/               models and pure rules in plain TypeScript
+```
 
-| Decision | Reason |
+| Concept | Where it lives |
 |---|---|
-| `features/home/` has only `pages/` | A folder exists only when it receives a file |
-| Home page loaded with `loadComponent` | Same rule the module checker enforces |
-| `ApiError.body` keeps the raw response | A module can show field errors without changing `core/` |
-| `withComponentInputBinding()` | Modules can read route parameters as inputs |
-| Token and boundary registered, no request made | The build never depends on a running API |
-| No `tailwind.config.*` | Tailwind 4 with PostCSS does not need it |
+| Entities, value objects, business rules | `domain/` |
+| Use cases and orchestration | store methods in `data-access/` |
+| Gateways and repositories | `<feature>-api.ts` or `<feature>-repository.ts` |
+| Presentation | `pages/` and `ui/` |
+| Composition and injection | `<feature>.routes.ts` |
 
-## Names
+There is no `application/` folder: on the frontend it almost always becomes pass-through.
 
-Files in kebab-case with a role suffix and a hyphen, never a dot: `home-page.ts`,
-`api-error-interceptor.ts`, `api-base-url-token.ts`. Classes in PascalCase (`HomePage`), route
-constants in upper snake case (`HOME_ROUTES`), selectors with the `app-` prefix. The full standard is
-in the `naming.md` reference of `angular-new-module-scaffold`.
+## Dependencies
 
-## Changing the output
+```text
+pages ──> ui ──> domain
+  │                ▲
+  └──> data-access ┘
+```
 
-Edit the files in `assets/`, then generate a project in a temporary folder and run the validator on
-it. Placeholders are `__APP_TITLE__`, `__LANG__` and `__HOME_MESSAGE__`; a new one must be added to
-`applyTemplate` in `scripts/scaffold.mjs`. A new language is a new folder in `assets/locales/` with
-the same files.
+| From | May import from its own feature | May not |
+|---|---|---|
+| `pages` | `pages`, `ui`, `data-access`, `domain` | use `HttpClient` directly |
+| `ui` | `ui`, `domain`; `import type` from `data-access` | inject a store, API or `HttpClient` |
+| `data-access` | `data-access`, `domain` | import `pages` or `ui` |
+| `domain` | `domain` | Angular, RxJS, HTTP, DTOs |
+
+- Features import from `core/` and `shared/`; the reverse is forbidden.
+- Between features, only through `features/<other>/public-api.ts`, with no cycles.
+
+## When a folder exists
+
+Never create an empty folder, a placeholder or a "sample" file to hold one. Layers are flat.
+
+| Question | If yes | If no |
+|---|---|---|
+| Is there a route? | `pages/` | no `pages/` |
+| A component used twice, or a large block with its own interface? | `ui/` | the markup stays in the page |
+| Hand-written HTTP or storage, or state shared between pages? | `data-access/` | state in the page |
+| A pure rule, or a model different from the DTO? | `domain/` | use the contract types |
+| Does another feature need something? | `public-api.ts` | do not create it |
+
+More than about 20 files in a layer means the feature should be split, not subdivided.
+
+## Composition
+
+```ts
+// features/categories/categories.routes.ts
+export const CATEGORIES_ROUTES: Routes = [
+  {
+    path: '',
+    providers: [CategoriesApi, CategoriesStore],
+    children: [
+      {
+        path: '',
+        title: 'Categories',
+        loadComponent: () => import('./pages/category-list-page').then((m) => m.CategoryListPage),
+      },
+    ],
+  },
+];
+```
+
+```ts
+// app.routes.ts, before the '**' route
+{
+  path: 'categories',
+  loadChildren: () =>
+    import('./features/categories/categories.routes').then((m) => m.CATEGORIES_ROUTES),
+},
+```
+
+The route injector may outlive navigation: a page reloads or resets store state on entry.

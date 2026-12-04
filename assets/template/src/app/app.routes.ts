@@ -4,6 +4,6 @@ export const routes: Routes = [
   {
     path: '',
     loadChildren: () => import('./features/home/home.routes').then((m) => m.HOME_ROUTES),
-  },
+  },__FEATURE_ROUTES__
   { path: '**', redirectTo: '' },
 ];
