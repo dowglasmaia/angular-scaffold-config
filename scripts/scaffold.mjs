@@ -1,0 +1,232 @@
+#!/usr/bin/env node
+/**
+ * Creates a NEW Angular frontend from the Angular CLI plus the template in ../assets.
+ * Every file of the result comes from this script; nothing is meant to be written by hand.
+ *
+ * Usage:
+ *   node scaffold.mjs --output <existing parent folder> --project-name <kebab-name>
+ *        [--title "<application title>"] [--language pt-BR|en]
+ *        [--angular-cli @angular/cli@<21 or later>] [--dry-run]
+ *
+ * Exit code: 0 done, 1 generation failed, 2 invalid usage or failed preflight (nothing created).
+ */
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import {
+  MANIFEST,
+  hashFile,
+  languages,
+  nodeIsSupported,
+  run,
+  strings,
+  templateFiles,
+  versions,
+} from './lib.mjs';
+
+const USAGE =
+  'usage: node scaffold.mjs --output <parent folder> --project-name <name> ' +
+  '[--title "<title>"] [--language pt-BR|en] [--angular-cli @angular/cli@<version>] [--dry-run]';
+
+const PROJECT_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const TITLE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$/u;
+// Anchored on both ends: this value reaches a shell on Windows.
+const ANGULAR_CLI = /^@angular\/cli@(\d{2})(\.\d+){0,2}(-[0-9A-Za-z.]+)?$/;
+
+class UsageError extends Error {}
+
+function parseArguments(argv) {
+  const flags = {
+    '--output': 'output',
+    '--project-name': 'projectName',
+    '--title': 'title',
+    '--language': 'language',
+    '--angular-cli': 'angularCli',
+  };
+  const options = {
+    language: 'pt-BR',
+    angularCli: `@angular/cli@${versions.angularCli}`,
+    dryRun: false,
+  };
+  for (let index = 0; index < argv.length; index++) {
+    const flag = argv[index];
+    if (flag === '--dry-run') {
+      options.dryRun = true;
+      continue;
+    }
+    const value = argv[++index];
+    if (!Object.hasOwn(flags, flag) || !value || value.startsWith('--')) {
+      throw new UsageError(`invalid argument: ${flag}\n${USAGE}`);
+    }
+    options[flags[flag]] = value;
+  }
+
+  if (!options.output || !options.projectName) throw new UsageError(USAGE);
+  if (!PROJECT_NAME.test(options.projectName)) {
+    throw new UsageError(
+      'The project name must be kebab-case: lowercase letters, numbers and single hyphens, starting with a letter.',
+    );
+  }
+  options.title ??= options.projectName
+    .split('-')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+    .slice(0, 60)
+    .trim();
+  if (!TITLE.test(options.title)) {
+    throw new UsageError('The title accepts up to 60 letters, numbers, spaces, dots, underscores and hyphens.');
+  }
+  if (!languages().includes(options.language)) {
+    throw new UsageError(`Unsupported language "${options.language}". Available: ${languages().join(', ')}.`);
+  }
+  const major = Number(ANGULAR_CLI.exec(options.angularCli)?.[1]);
+  if (!(major >= versions.minimumAngularMajor)) {
+    throw new UsageError(
+      `The Angular CLI must be version ${versions.minimumAngularMajor} or later, for example @angular/cli@${versions.angularCli}.`,
+    );
+  }
+  return options;
+}
+
+function findAngularWorkspace(folder) {
+  for (let current = folder; ; current = dirname(current)) {
+    if (existsSync(join(current, 'angular.json'))) return current;
+    if (current === dirname(current)) return null;
+  }
+}
+
+/** Read-only checks. Anything that fails here leaves the disk untouched. */
+function preflight(options) {
+  const outputDirectory = resolve(options.output);
+  const projectDirectory = join(outputDirectory, options.projectName);
+  if (!nodeIsSupported()) {
+    throw new UsageError(`Node ${process.versions.node} is not supported. Required: ${versions.node}.`);
+  }
+  if (run('npm', ['--version'], { stdio: 'ignore' }).status !== 0) throw new UsageError('npm was not found.');
+  if (!existsSync(outputDirectory) || !statSync(outputDirectory).isDirectory()) {
+    throw new UsageError(`The parent folder does not exist: ${outputDirectory}`);
+  }
+  if (existsSync(projectDirectory)) {
+    throw new UsageError(`Target directory already exists: ${projectDirectory}. Nothing was changed.`);
+  }
+  const workspace = findAngularWorkspace(outputDirectory);
+  if (workspace) {
+    throw new UsageError(
+      `The parent folder is inside an existing Angular workspace (${workspace}). ` +
+        'To add a feature to it, use angular-new-module-scaffold.',
+    );
+  }
+  return { outputDirectory, projectDirectory };
+}
+
+function newProjectArguments(options) {
+  return [
+    '--yes', options.angularCli, 'new', options.projectName,
+    '--directory', options.projectName,
+    '--routing', '--style=scss', '--standalone', '--strict', '--zoneless', '--ssr=false',
+    '--skip-tests', '--skip-git', '--package-manager=npm', '--defaults', '--interactive=false', '--ai-config=none',
+  ];
+}
+
+const pinnedPackages = () => Object.entries(versions.tailwind).map(([name, version]) => `${name}@${version}`);
+
+function printPlan(options, projectDirectory) {
+  console.log(`Plan
+  target     ${projectDirectory}
+  title      ${options.title}
+  language   ${options.language} (screen text, README.md and doc.md)
+  1. npx ${newProjectArguments(options).join(' ')}
+  2. remove the CLI sample app and tsconfig.spec.json
+  3. apply the template (files below)
+  4. set the scripts "start" (port 4200) and "build"
+  5. npm install --save-dev --save-exact ${pinnedPackages().join(' ')}
+  6. format the template files with the project's Prettier
+  7. write ${MANIFEST}
+
+Template files
+${templateFiles(options.language).map(({ path }) => `  + ${path}`).join('\n')}
+`);
+}
+
+function must(command, args, cwd) {
+  const result = run(command, args, { cwd, stdio: 'inherit' });
+  if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} failed with exit code ${result.status ?? 'unknown'}.`);
+}
+
+function applyTemplate(options, projectDirectory) {
+  const values = {
+    APP_TITLE: options.title,
+    LANG: options.language,
+    HOME_MESSAGE: strings(options.language).homeMessage,
+  };
+  const written = [];
+  for (const { path, source } of templateFiles(options.language)) {
+    const content = readFileSync(source, 'utf8').replace(/__([A-Z]+(?:_[A-Z]+)*)__/g, (match, key) => {
+      if (!Object.hasOwn(values, key)) throw new Error(`Unknown placeholder ${match} in ${source}`);
+      return values[key];
+    });
+    const target = join(projectDirectory, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content, 'utf8');
+    written.push(path);
+  }
+  return written;
+}
+
+function setScripts(projectDirectory) {
+  const path = join(projectDirectory, 'package.json');
+  const packageJson = JSON.parse(readFileSync(path, 'utf8'));
+  packageJson.scripts = { start: 'ng serve --port 4200', build: 'ng build' };
+  writeFileSync(path, `${JSON.stringify(packageJson, null, 2)}\n`, 'utf8');
+}
+
+function writeManifest(options, projectDirectory, written) {
+  const tracked = [...written, 'package.json', 'angular.json', 'tsconfig.json', 'tsconfig.app.json'].sort();
+  const manifest = {
+    skill: 'angular-frontend-scaffold',
+    projectName: options.projectName,
+    title: options.title,
+    language: options.language,
+    angularCli: options.angularCli,
+    pinned: versions.tailwind,
+    files: Object.fromEntries(tracked.map((path) => [path, hashFile(join(projectDirectory, path))])),
+  };
+  writeFileSync(join(projectDirectory, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+}
+
+function generate(options, outputDirectory, projectDirectory) {
+  must('npx', newProjectArguments(options), outputDirectory);
+
+  rmSync(join(projectDirectory, 'src', 'app'), { recursive: true, force: true });
+  rmSync(join(projectDirectory, 'tsconfig.spec.json'), { force: true });
+  const written = applyTemplate(options, projectDirectory);
+  setScripts(projectDirectory);
+  must('npm', ['install', '--save-dev', '--save-exact', ...pinnedPackages()], projectDirectory);
+  must('npx', ['--no-install', 'prettier', '--write', ...written.filter((path) => /\.(ts|html|scss|json)$/.test(path))], projectDirectory);
+  writeManifest(options, projectDirectory, written);
+}
+
+function main() {
+  const options = parseArguments(process.argv.slice(2));
+  const { outputDirectory, projectDirectory } = preflight(options);
+  printPlan(options, projectDirectory);
+  if (options.dryRun) {
+    console.log('Dry run: nothing was created.');
+    return;
+  }
+  try {
+    generate(options, outputDirectory, projectDirectory);
+  } catch (error) {
+    if (existsSync(projectDirectory)) {
+      console.error(`\nA partial project was left at ${projectDirectory}. Inspect it and delete that folder before retrying.`);
+    }
+    throw error;
+  }
+  console.log(`\nAngular frontend created at ${projectDirectory}`);
+}
+
+try {
+  main();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = error instanceof UsageError ? 2 : 1;
+}

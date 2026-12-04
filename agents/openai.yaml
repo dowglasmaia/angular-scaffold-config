@@ -1,0 +1,7 @@
+interface:
+  display_name: "Angular Frontend Scaffold"
+  short_description: "Create a verified new Angular 21+ frontend"
+  default_prompt: "Use $angular-frontend-scaffold to create, validate and review a new Angular frontend project."
+
+policy:
+  allow_implicit_invocation: true

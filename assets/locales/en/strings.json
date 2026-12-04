@@ -1,0 +1,5 @@
+{
+  "homeMessage": "The frontend is ready. Create the first module to get started.",
+  "verificationPassed": "`validate.mjs`: passed with {warnings} warning(s); production build succeeded; no tests run (no test runner).",
+  "verificationFailed": "`validate.mjs`: FAILED with {errors} error(s) and {warnings} warning(s)."
+}

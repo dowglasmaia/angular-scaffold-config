@@ -1,0 +1,11 @@
+{
+  "angularCli": "21.2.32",
+  "minimumAngularMajor": 21,
+  "tailwind": {
+    "tailwindcss": "4.3.5",
+    "@tailwindcss/postcss": "4.3.5",
+    "postcss": "8.5.34"
+  },
+  "node": "^20.19.0 || ^22.12.0 || >=24.0.0",
+  "reviewedOn": "2026-12-04"
+}
