@@ -97,6 +97,10 @@ node <skill>/scripts/scaffold.mjs --output <parent-folder> --project-name <name>
   [--feature <name>[:<url-path>[:<Title>]]]... --dry-run
 ```
 
+The preflight asks the npm registry for the CLI and the pinned packages, so this step already fails,
+with nothing created, when the registry is blocked: report the message, which names the cause
+(proxy, certificate or missing version), and stop. Do not write the project by hand instead.
+
 Show the target and the file tree. Proceed without asking for confirmation, unless something found in
 step 2 conflicts with the plan (for example, another application already uses port 4200 and both must
 run together).

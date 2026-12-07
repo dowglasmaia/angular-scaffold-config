@@ -10,6 +10,7 @@
  *        [--angular-cli @angular/cli@<21 or later>] [--dry-run]
  *
  * Exit code: 0 done, 1 generation failed, 2 invalid usage or failed preflight (nothing created).
+ * The preflight asks the npm registry for the CLI and the pinned packages, so --dry-run needs it too.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -138,7 +139,63 @@ function preflight(options) {
         'This skill only creates new projects.',
     );
   }
-  return { outputDirectory, projectDirectory };
+  const registry = checkRegistry(options);
+  return { outputDirectory, projectDirectory, registry };
+}
+
+// A blocked network fails at connect time (about 20 s on Windows) whatever this limit is. The limit
+// itself is generous because corporate mirrors can be slow and package metadata is large
+// (tailwindcss is over 10 MB), and a slow registry still works, it only makes generation longer.
+const REGISTRY_FLAGS = ['--json', '--fetch-timeout=120000', '--fetch-retries=1'];
+
+/** What the user has to fix, by npm error code. Checked in order. */
+const REGISTRY_FAILURES = [
+  [
+    /E40[13]|ENEEDAUTH/,
+    'The registry refused the request. Check the authentication token for this registry in .npmrc.',
+  ],
+  [
+    /SELF_SIGNED_CERT|UNABLE_TO_GET_ISSUER_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE|CERT_/,
+    'The registry certificate is not trusted, usually because a corporate proxy inspects HTTPS. ' +
+      'Point npm to the company certificate: npm config set cafile <path-to-certificate.pem>',
+  ],
+  [
+    /ETIMEDOUT|ESOCKETTIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|EPROXY/,
+    'The registry could not be reached. Configure the corporate proxy ' +
+      '(npm config set proxy <url> and npm config set https-proxy <url>) or an internal registry ' +
+      '(npm config set registry <url>).',
+  ],
+  [
+    /E404|ETARGET/,
+    'The registry does not have this package or version. If it is an internal mirror, ask for it to be ' +
+      'published or proxied there.',
+  ],
+];
+
+/**
+ * Asks the registry for every package the generation will download, before anything is created.
+ * Uses the user's npm configuration, so .npmrc registry, proxy and cafile settings apply.
+ */
+function checkRegistry(options) {
+  const registry = run('npm', ['config', 'get', 'registry'], { encoding: 'utf8' }).stdout?.trim() || 'unknown';
+  for (const spec of [options.angularCli, ...pinnedPackages()]) {
+    const result = run('npm', ['view', spec, 'version', ...REGISTRY_FLAGS], { encoding: 'utf8', timeout: 300_000 });
+    // npm view exits 0 with empty output when the package exists but no version matches.
+    if (result.status === 0 && result.stdout.trim()) continue;
+    const output = `${result.stderr ?? ''}\n${result.stdout ?? ''}`;
+    const known = result.status === 0 ? REGISTRY_FAILURES.at(-1) : REGISTRY_FAILURES.find(([pattern]) => pattern.test(output));
+    const advice = known?.[1] ?? 'Check the npm registry, proxy and certificate settings (npm config list).';
+    const detail = output
+      .split(/\r?\n/)
+      .filter((line) => /^npm (error|ERR!)/.test(line))
+      .slice(0, 3)
+      .join('\n');
+    throw new UsageError(
+      `Registry check failed for ${spec} (registry: ${registry}). Nothing was created.\n${advice}` +
+        (detail ? `\n${detail}` : result.error ? `\n${result.error.message}` : ''),
+    );
+  }
+  return registry;
 }
 
 function newProjectArguments(options) {
@@ -152,9 +209,10 @@ function newProjectArguments(options) {
 
 const pinnedPackages = () => Object.entries(versions.tailwind).map(([name, version]) => `${name}@${version}`);
 
-function printPlan(options, projectDirectory) {
+function printPlan(options, projectDirectory, registry) {
   console.log(`Plan
   target     ${projectDirectory}
+  registry   ${registry} (CLI and pinned packages available)
   title      ${options.title}
   language   ${options.language} (screen text, README.md and doc.md)
   features   home${options.features.map(({ name, path }) => `, ${name} (/${path})`).join('')}
@@ -250,8 +308,8 @@ function generate(options, outputDirectory, projectDirectory) {
 
 function main() {
   const options = parseArguments(process.argv.slice(2));
-  const { outputDirectory, projectDirectory } = preflight(options);
-  printPlan(options, projectDirectory);
+  const { outputDirectory, projectDirectory, registry } = preflight(options);
+  printPlan(options, projectDirectory, registry);
   if (options.dryRun) {
     console.log('Dry run: nothing was created.');
     return;

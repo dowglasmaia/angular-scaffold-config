@@ -27,7 +27,9 @@ skill.
 ## 2. Prerequisites
 
 - Node.js `^20.19.0`, `^22.12.0` or `>=24.0.0`, and npm.
-- Access to the npm registry.
+- Access to the npm registry (public, through the corporate proxy, or an internal mirror set in
+  `.npmrc`). The generator checks it before creating anything; the CLI and every dependency are
+  downloaded from it.
 - A parent folder that **already exists** and is not inside an Angular workspace. The project is
   created in `<parent>/<name>`, which **must not exist**.
 
@@ -121,6 +123,9 @@ After any change, generate a project in a temporary folder and validate it. The 
 | "The parent folder does not exist" | Create it first, or correct the path |
 | "inside an existing Angular workspace" | This skill only creates new projects; choose a folder outside the workspace |
 | The CLI asks for a newer Node | A later Angular major raises the minimum; update Node or keep Angular 21 |
+| "Registry check failed ... could not be reached" (`ETIMEDOUT`, `ENOTFOUND`) | Blocked network. Configure `proxy`/`https-proxy` or an internal `registry` with `npm config set`. Nothing was created |
+| "Registry check failed ... certificate" (`SELF_SIGNED_CERT_IN_CHAIN`) | A corporate proxy inspects HTTPS. `npm config set cafile <certificate.pem>` |
+| "Registry check failed ... does not have this package or version" (`E404`) | The mirror lacks the pinned version. Ask for it there, or pass `--angular-cli` with a version it has |
 | A partial folder was left | Generation failed midway. Inspect it, delete it and retry |
 | `[drift]` warnings | A file outside the editable list changed after generation |
 | `[format]` error | Run `npx prettier --write` on the listed files |
