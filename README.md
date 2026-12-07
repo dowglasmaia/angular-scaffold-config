@@ -42,7 +42,7 @@ skill.
 | Features | No | Each gets a lazy route, a page, a header link and `doc.md` |
 | Application title | No | Default: the name in Title Case |
 | Language of screen text and docs | No | `pt-BR` (default) or `en` |
-| Angular CLI version | No | Default: the pinned 21.x. Only a later one on explicit request |
+| Angular CLI version | No | Respected when given (21 or later). Otherwise the global CLI of the machine if it is 21 or later, else the pinned 21.x |
 
 ## 4. How to ask
 
@@ -125,7 +125,8 @@ After any change, generate a project in a temporary folder and validate it. The 
 | The CLI asks for a newer Node | A later Angular major raises the minimum; update Node or keep Angular 21 |
 | "Registry check failed ... could not be reached" (`ETIMEDOUT`, `ENOTFOUND`) | Blocked network. Configure `proxy`/`https-proxy` or an internal `registry` with `npm config set`. Nothing was created |
 | "Registry check failed ... certificate" (`SELF_SIGNED_CERT_IN_CHAIN`) | A corporate proxy inspects HTTPS. `npm config set cafile <certificate.pem>` |
-| "Registry check failed ... does not have this package or version" (`E404`) | The mirror lacks the pinned version. Ask for it there, or pass `--angular-cli` with a version it has |
+| "Registry check failed ... does not have this package or version" (`E404`) | The mirror lacks that version. Ask for it there, or pass `--angular-cli` with a version it has |
+| The plan shows `pinned: no global Angular CLI` | Expected when the machine has no global CLI 21+. Pass `--angular-cli`, or install one with `npm install -g @angular/cli@21` |
 | A partial folder was left | Generation failed midway. Inspect it, delete it and retry |
 | `[drift]` warnings | A file outside the editable list changed after generation |
 | `[format]` error | Run `npx prettier --write` on the listed files |

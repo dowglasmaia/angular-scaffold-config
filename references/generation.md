@@ -5,7 +5,8 @@ The result follows [architecture.md](architecture.md), [naming.md](naming.md),
 
 ## Steps
 
-1. `npx --yes @angular/cli@<pin> new <name>` with `--routing --style=scss --standalone --strict
+1. `ng new <name>` with the Angular CLI chosen in this order: the version the request passed; otherwise the global CLI installed on the machine, when it is 21 or later (run from disk, not downloaded); otherwise the pin in `assets/versions.json`. The global CLI runs as
+   `node <npm root -g>/@angular/cli/bin/ng.js`; the others through `npx --yes @angular/cli@<version>`. Flags: `--routing --style=scss --standalone --strict
    --zoneless --ssr=false --skip-tests --skip-git --package-manager=npm --defaults
    --interactive=false --ai-config=none`.
 2. Remove the CLI sample application (`src/app/`) and `tsconfig.spec.json`.
@@ -14,7 +15,7 @@ The result follows [architecture.md](architecture.md), [naming.md](naming.md),
 4. Leave only the scripts `start` (`ng serve --port 4200`) and `build` (`ng build`).
 5. `npm install --save-dev --save-exact` with the Tailwind versions in `assets/versions.json`.
 6. Format the generated files with the Prettier that the CLI installed.
-7. Write `.scaffold.json`: inputs, features, pins and a hash of each generated file. Commit it; the
+7. Write `.scaffold.json`: inputs, features, the CLI used and where it came from, pins and a hash of each generated file. Commit it; the
    validator uses it to tell what was edited afterwards.
 
 ## Result

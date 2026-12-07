@@ -145,7 +145,7 @@ Next: npm start (http://localhost:4200); first real feature in place of the home
 
 | Item | Value |
 |---|---|
-| Angular CLI | pinned in [assets/versions.json](assets/versions.json) (Angular 21) |
+| Angular CLI | the version the request passed; otherwise the global CLI installed on the machine, when it is 21 or later (run from disk, not downloaded); otherwise the pin in [assets/versions.json](assets/versions.json); the plan shows which one and why |
 | Language | TypeScript, strict and strict templates |
 | Architecture | standalone, OnPush, lazy feature routes, layered feature folders |
 | Features | `home`, plus the structure of each named feature and a header to reach them |

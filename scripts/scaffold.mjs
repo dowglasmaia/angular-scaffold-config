@@ -9,6 +9,10 @@
  *        [--feature <name>[:<url-path>[:<Title>]]]...   initial structure of a feature, repeatable
  *        [--angular-cli @angular/cli@<21 or later>] [--dry-run]
  *
+ * Angular CLI version: the --angular-cli value when given; otherwise the globally installed CLI
+ * when it is version 21 or later (run from the machine, not downloaded); otherwise the pin in
+ * assets/versions.json.
+ *
  * Exit code: 0 done, 1 generation failed, 2 invalid usage or failed preflight (nothing created).
  * The preflight asks the npm registry for the CLI and the pinned packages, so --dry-run needs it too.
  */
@@ -69,7 +73,6 @@ function parseArguments(argv) {
   };
   const options = {
     language: 'pt-BR',
-    angularCli: `@angular/cli@${versions.angularCli}`,
     dryRun: false,
     features: [],
   };
@@ -102,8 +105,8 @@ function parseArguments(argv) {
   if (!languages().includes(options.language)) {
     throw new UsageError(`Unsupported language "${options.language}". Available: ${languages().join(', ')}.`);
   }
-  const major = Number(ANGULAR_CLI.exec(options.angularCli)?.[1]);
-  if (!(major >= versions.minimumAngularMajor)) {
+  const major = Number(ANGULAR_CLI.exec(options.angularCli ?? '')?.[1]);
+  if (options.angularCli !== undefined && !(major >= versions.minimumAngularMajor)) {
     throw new UsageError(
       `The Angular CLI must be version ${versions.minimumAngularMajor} or later, for example @angular/cli@${versions.angularCli}.`,
     );
@@ -139,8 +142,41 @@ function preflight(options) {
         'This skill only creates new projects.',
     );
   }
+  options.cli = resolveAngularCli(options);
   const registry = checkRegistry(options);
   return { outputDirectory, projectDirectory, registry };
+}
+
+/** The global @angular/cli, if any: its version and the path of its entry script. */
+function installedAngularCli() {
+  const list = run('npm', ['ls', '--global', '@angular/cli', '--depth=0', '--json'], { encoding: 'utf8' });
+  let version;
+  try {
+    version = JSON.parse(list.stdout || '{}').dependencies?.['@angular/cli']?.version;
+  } catch {
+    return null;
+  }
+  if (!version) return null;
+  const root = run('npm', ['root', '--global'], { encoding: 'utf8' }).stdout?.trim();
+  const bin = root ? join(root, '@angular', 'cli', 'bin', 'ng.js') : '';
+  return { version, bin: existsSync(bin) ? bin : null };
+}
+
+/**
+ * Which Angular CLI creates the project, in order: the version the request passed, the global CLI
+ * when it is 21 or later, the pin. The global CLI runs from disk, so it is not downloaded again.
+ */
+function resolveAngularCli(options) {
+  if (options.angularCli) return { spec: options.angularCli, source: 'requested' };
+  const minimum = versions.minimumAngularMajor;
+  const pinned = (reason) => ({ spec: `@angular/cli@${versions.angularCli}`, source: `pinned: ${reason}` });
+  const installed = installedAngularCli();
+  if (!installed) return pinned('no global Angular CLI');
+  const spec = `@angular/cli@${installed.version}`;
+  const major = Number(ANGULAR_CLI.exec(spec)?.[1]);
+  if (!(major >= minimum)) return pinned(`the global Angular CLI ${installed.version} is below ${minimum}`);
+  if (!installed.bin) return pinned(`the global Angular CLI ${installed.version} has no bin/ng.js`);
+  return { spec, source: 'installed globally', bin: installed.bin };
 }
 
 // A blocked network fails at connect time (about 20 s on Windows) whatever this limit is. The limit
@@ -178,7 +214,7 @@ const REGISTRY_FAILURES = [
  */
 function checkRegistry(options) {
   const registry = run('npm', ['config', 'get', 'registry'], { encoding: 'utf8' }).stdout?.trim() || 'unknown';
-  for (const spec of [options.angularCli, ...pinnedPackages()]) {
+  for (const spec of [options.cli.spec, ...pinnedPackages()]) {
     const result = run('npm', ['view', spec, 'version', ...REGISTRY_FLAGS], { encoding: 'utf8', timeout: 300_000 });
     // npm view exits 0 with empty output when the package exists but no version matches.
     if (result.status === 0 && result.stdout.trim()) continue;
@@ -198,13 +234,17 @@ function checkRegistry(options) {
   return registry;
 }
 
-function newProjectArguments(options) {
-  return [
-    '--yes', options.angularCli, 'new', options.projectName,
+/** The global CLI runs through Node from disk; any other version comes through npx. */
+function newProjectCommand(options) {
+  const ngNew = [
+    'new', options.projectName,
     '--directory', options.projectName,
     '--routing', '--style=scss', '--standalone', '--strict', '--zoneless', '--ssr=false',
     '--skip-tests', '--skip-git', '--package-manager=npm', '--defaults', '--interactive=false', '--ai-config=none',
   ];
+  return options.cli.bin
+    ? { command: process.execPath, args: [options.cli.bin, ...ngNew], display: `node "${options.cli.bin}" ${ngNew.join(' ')}` }
+    : { command: 'npx', args: ['--yes', options.cli.spec, ...ngNew], display: `npx --yes ${options.cli.spec} ${ngNew.join(' ')}` };
 }
 
 const pinnedPackages = () => Object.entries(versions.tailwind).map(([name, version]) => `${name}@${version}`);
@@ -213,10 +253,11 @@ function printPlan(options, projectDirectory, registry) {
   console.log(`Plan
   target     ${projectDirectory}
   registry   ${registry} (CLI and pinned packages available)
+  angular    ${options.cli.spec} (${options.cli.source})
   title      ${options.title}
   language   ${options.language} (screen text, README.md and doc.md)
   features   home${options.features.map(({ name, path }) => `, ${name} (/${path})`).join('')}
-  1. npx ${newProjectArguments(options).join(' ')}
+  1. ${newProjectCommand(options).display}
   2. remove the CLI sample app and tsconfig.spec.json
   3. apply the template (files below)
   4. set the scripts "start" (port 4200) and "build"
@@ -287,7 +328,8 @@ function writeManifest(options, projectDirectory, written) {
     title: options.title,
     language: options.language,
     features: options.features,
-    angularCli: options.angularCli,
+    angularCli: options.cli.spec,
+    angularCliSource: options.cli.source,
     pinned: versions.tailwind,
     files: Object.fromEntries(tracked.map((path) => [path, hashFile(join(projectDirectory, path))])),
   };
@@ -295,7 +337,8 @@ function writeManifest(options, projectDirectory, written) {
 }
 
 function generate(options, outputDirectory, projectDirectory) {
-  must('npx', newProjectArguments(options), outputDirectory);
+  const { command, args } = newProjectCommand(options);
+  must(command, args, outputDirectory);
 
   rmSync(join(projectDirectory, 'src', 'app'), { recursive: true, force: true });
   rmSync(join(projectDirectory, 'tsconfig.spec.json'), { force: true });

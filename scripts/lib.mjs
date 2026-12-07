@@ -108,12 +108,13 @@ export function hashFile(path) {
 }
 
 /**
- * Runs npm or npx. Windows needs a shell for the .cmd shims, so callers must only pass
- * constants or values already validated against a strict pattern.
+ * Runs npm, npx or Node itself. Windows needs a shell for the npm and npx .cmd shims, so callers
+ * must only pass them constants or values already validated against a strict pattern. Node
+ * (process.execPath) runs without a shell, so its arguments may contain any path.
  */
 export function run(command, args, options = {}) {
   const base = { ...options, env: { ...process.env, NG_CLI_ANALYTICS: 'false' } };
-  return process.platform === 'win32'
+  return process.platform === 'win32' && command !== process.execPath
     ? spawnSync([command, ...args].join(' '), { ...base, shell: true })
     : spawnSync(command, args, base);
 }
